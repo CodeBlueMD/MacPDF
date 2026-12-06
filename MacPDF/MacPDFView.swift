@@ -4,6 +4,20 @@ import PDFKit
 final class MacPDFView: PDFView, NSTextFieldDelegate, NSTextViewDelegate {
     weak var model: DocumentModel?
 
+    /// Sharp overlays over annotations, keyed by annotation (see MarkOverlay.swift).
+    var markOverlays: [ObjectIdentifier: MarkOverlayView] = [:]
+
+    override var document: PDFDocument? {
+        didSet { refreshMarkOverlays() }
+    }
+
+    /// PDFKit's Live Text hover detection crashes (EXC_BAD_ACCESS in
+    /// -[PDFPage pdfScannerResultAtPoint:onPageLayer:waitForScan:]) when the pointer moves over a
+    /// page that a redaction just flattened. MacPDF runs its own OCR for those pages, so skip
+    /// PDFKit's hover scan entirely.
+    @objc(_updatePDFScannerResultHighlightAtPoint:)
+    func skipScannerResultHighlight(at point: CGPoint) {}
+
     private let inkWidth: CGFloat = 3
     private var inkPath: NSBezierPath?
     private var dragPage: PDFPage?
@@ -48,6 +62,13 @@ final class MacPDFView: PDFView, NSTextFieldDelegate, NSTextViewDelegate {
             center.addObserver(forName: .PDFViewScaleChanged, object: self, queue: .main) { [weak self] _ in
                 self?.updateImageSelection()
                 self?.updateAnnotationSelection()
+                self?.refreshMarkOverlays()
+            },
+            center.addObserver(forName: .PDFViewVisiblePagesChanged, object: self, queue: .main) { [weak self] _ in
+                self?.refreshMarkOverlays()
+            },
+            center.addObserver(forName: .PDFViewDisplayModeChanged, object: self, queue: .main) { [weak self] _ in
+                self?.refreshMarkOverlays()
             },
         ]
         saveKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -501,6 +522,7 @@ final class MacPDFView: PDFView, NSTextFieldDelegate, NSTextViewDelegate {
         super.layout()
         updateImageSelection()
         updateAnnotationSelection()
+        refreshMarkOverlays()
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

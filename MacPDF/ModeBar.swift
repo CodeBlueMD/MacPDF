@@ -267,8 +267,34 @@ struct ModeBar: View {
                     help: "Signature — click the page to place it") {
             model.useSignatureTool()
         } options: {
-            Button("Place Signature") { model.useSignatureTool() }
+            let signatures = SignatureLibrary.all
+            let current = SignatureLibrary.current?.id
+            let _ = model.signaturesVersion // refresh when signatures change
+            if !signatures.isEmpty {
+                Section("Signatures") {
+                    ForEach(Array(signatures.enumerated()), id: \.element.id) { index, ink in
+                        Button { model.useSignature(ink) } label: {
+                            Label {
+                                Text("Signature \(index + 1)" + (ink.id == current ? "  ✓" : ""))
+                            } icon: {
+                                Image(nsImage: MarkRenderer.thumbnail(of: ink))
+                            }
+                            .labelStyle(.titleAndIcon)
+                        }
+                    }
+                }
+                Menu("Delete Signature") {
+                    ForEach(Array(signatures.enumerated()), id: \.element.id) { index, ink in
+                        Button(role: .destructive) { model.deleteSignature(ink) } label: {
+                            Label { Text("Signature \(index + 1)") } icon: { Image(nsImage: MarkRenderer.thumbnail(of: ink)) }
+                                .labelStyle(.titleAndIcon)
+                        }
+                    }
+                }
+                Divider()
+            }
             Button("New Signature…") { model.showSignaturePad = true }
+            Button("Import from PDF Expert…") { model.importPDFExpertSignatures() }
         }
     }
 }

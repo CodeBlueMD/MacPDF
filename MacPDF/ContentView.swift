@@ -9,9 +9,16 @@ struct ContentView: View {
 
     init(file: PDFFile, fileURL: URL?) {
         self.file = file
-        let model = DocumentModel(pdf: file.pdf)
-        if let name = fileURL?.deletingPathExtension().lastPathComponent { model.fileName = name }
-        _model = StateObject(wrappedValue: model)
+        let name = fileURL?.deletingPathExtension().lastPathComponent
+        // SwiftUI calls this init again whenever it rebuilds the view (often with several tabs).
+        // `StateObject(wrappedValue:)` only evaluates its argument once per window, so build the
+        // model inside it: a model made eagerly here and then discarded still shared the PDF, burned
+        // pending redactions behind the real model's back and left the window showing the old page.
+        _model = StateObject(wrappedValue: {
+            let model = DocumentModel(pdf: file.pdf)
+            if let name { model.fileName = name }
+            return model
+        }())
         _needsPassword = State(initialValue: file.pdf.isLocked)
     }
 
@@ -249,8 +256,22 @@ private final class TabbingView: NSView {
                 if !(existingWindow.tabbedWindows?.contains(currentWindow) ?? false) {
                     existingWindow.addTabbedWindow(currentWindow, ordered: .above)
                 }
+            } else {
+                Self.enlargeIfSmall(currentWindow)
             }
         }
+    }
+
+    /// New windows open large enough to read a page comfortably: ~90% of the screen height,
+    /// a width that fits a letter page plus the sidebar, centred. Windows the user has already
+    /// made big are left alone.
+    private static func enlargeIfSmall(_ window: NSWindow) {
+        guard let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+        let height = (visible.height * 0.92).rounded()
+        let width = min(visible.width * 0.92, max(1100, height * 1.15)).rounded()
+        guard window.frame.width < width * 0.85 || window.frame.height < height * 0.85 else { return }
+        let frame = NSRect(x: visible.midX - width / 2, y: visible.midY - height / 2, width: width, height: height)
+        window.setFrame(frame, display: true, animate: false)
     }
 }
 
@@ -321,7 +342,7 @@ private struct SignaturePad: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                 Button("Save & Place") {
-                    Signature.saved = Signature(strokes: strokes, size: size)
+                    if let ink = SignatureInk.fromPad(strokes, lineWidth: 2.5) { SignatureLibrary.add(ink) }
                     dismiss()
                     onSave()
                 }

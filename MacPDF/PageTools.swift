@@ -13,9 +13,16 @@ extension DocumentModel {
     func redact(_ selection: PDFSelection) {
         for line in selection.selectionsByLine() {
             for page in line.pages {
-                addRedaction(line.bounds(for: page).insetBy(dx: -1, dy: -1), on: page)
+                addRedaction(Self.redactionRect(forTextLine: line.bounds(for: page)), on: page)
             }
         }
+    }
+
+    /// A small margin, scaled to the line, so antialiased glyph edges and OCR'd text layers (whose
+    /// boxes are only as accurate as the recognizer) are still fully covered.
+    static func redactionRect(forTextLine rect: CGRect) -> CGRect {
+        let pad = max(1, rect.height * 0.12)
+        return rect.insetBy(dx: -pad, dy: -pad)
     }
 
     /// Shows a solid box at once, then (a moment later, so several selections batch together)
@@ -250,6 +257,7 @@ extension DocumentModel {
                 let newPages = halves.compactMap { half -> PDFPage? in
                     guard let copy = page.copy() as? PDFPage else { return nil }
                     copy.setBounds(half, for: .cropBox)
+                    VectorMark.rebuildMarks(on: copy)
                     return copy
                 }
                 if newPages.count == 2 { replacePage(page, with: newPages) }
@@ -390,3 +398,4 @@ extension DocumentModel {
         }
     }
 }
+

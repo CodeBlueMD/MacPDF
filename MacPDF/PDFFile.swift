@@ -54,15 +54,20 @@ final class PDFFile: ReferenceFileDocument {
                 try prepareAndSerializeSnapshot()
             }
         } else {
+            // AppKit often calls this from a background thread while the main thread is parked
+            // waiting for the save to finish. Hopping to main then deadlocks: the app freezes until
+            // the wait times out and the autosave fails ("The document could not be autosaved").
+            // So give main a short window; if it doesn't pick the work up, it is parked on this
+            // save, nothing else can touch the document, and it is safe to serialize right here.
+            let handoff = SnapshotHandoff()
+            let sema = DispatchSemaphore(value: 0)
             var capturedData: Data?
             var capturedError: Error?
-            let sema = DispatchSemaphore(value: 0)
 
             DispatchQueue.main.async { [weak self] in
-                guard let self else {
-                    sema.signal()
-                    return
-                }
+                guard handoff.claim() else { return }
+                defer { sema.signal() }
+                guard let self else { return }
                 do {
                     capturedData = try MainActor.assumeIsolated {
                         try self.prepareAndSerializeSnapshot()
@@ -70,16 +75,18 @@ final class PDFFile: ReferenceFileDocument {
                 } catch {
                     capturedError = error
                 }
-                sema.signal()
             }
 
-            // Allow sufficient time for Vision OCR rasterization burns (typically 1.5–3s) while
-            // guarding against complete deadlocks.
-            let waitResult = sema.wait(timeout: .now() + .seconds(20))
-            if waitResult == .timedOut {
-                throw CocoaError(.fileWriteUnknown, userInfo: [
-                    NSLocalizedDescriptionKey: "Cannot save document: timed out waiting for document to prepare."
-                ])
+            if sema.wait(timeout: .now() + .milliseconds(400)) == .timedOut {
+                if handoff.claim() {
+                    return try serializeWhileMainIsParked()
+                }
+                // Main picked it up at the last moment; let it finish (redaction burns take a few seconds).
+                if sema.wait(timeout: .now() + .seconds(20)) == .timedOut {
+                    throw CocoaError(.fileWriteUnknown, userInfo: [
+                        NSLocalizedDescriptionKey: "Cannot save document: timed out waiting for document to prepare."
+                    ])
+                }
             }
             if let error = capturedError {
                 throw error
@@ -89,6 +96,21 @@ final class PDFFile: ReferenceFileDocument {
             }
             return data
         }
+    }
+
+    /// Used when the main thread is blocked waiting on this save, so open edits can't be committed.
+    /// Still fails closed if a redaction mark hasn't been burned in yet.
+    private func serializeWhileMainIsParked() throws -> Data {
+        if hasPendingRedactions {
+            throw CocoaError(.fileWriteUnknown, userInfo: [
+                NSLocalizedDescriptionKey: "Cannot save document: pending redactions have not finished burning."
+            ])
+        }
+        createSafetyBackupIfNeeded()
+        guard let data = pdf.dataRepresentation() else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return data
     }
 
     @MainActor
@@ -138,5 +160,18 @@ final class PDFFile: ReferenceFileDocument {
 
     func fileWrapper(snapshot: Data, configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: snapshot)
+    }
+}
+
+/// Makes sure exactly one of the main-thread path and the background fallback writes the snapshot.
+private final class SnapshotHandoff: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+
+    func claim() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if claimed { return false }
+        claimed = true
+        return true
     }
 }
