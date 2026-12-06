@@ -145,7 +145,12 @@ enum OCR {
         for line in lines {
             let rect = pageRect(line.box, in: box)
             guard rect.width > 1, rect.height > 1 else { continue }
-            let font = CTFontCreateWithName("Helvetica" as CFString, rect.height * 0.8, nil)
+            // Size the invisible text so its selection box (ascent + descent) fills the recognized
+            // box. It used to be 80% of it and sat low, so selecting or redacting a line on an
+            // OCR'd page left the tops of the printed letters uncovered.
+            let unit = CTFontCreateWithName("Helvetica" as CFString, 100, nil)
+            let unitHeight = (CTFontGetAscent(unit) + CTFontGetDescent(unit)) / 100
+            let font = CTFontCreateWithName("Helvetica" as CFString, rect.height / max(unitHeight, 0.5), nil)
             let ctLine = CTLineCreateWithAttributedString(
                 NSAttributedString(string: line.text, attributes: [.font: font]))
             let width = CTLineGetTypographicBounds(ctLine, nil, nil, nil)
@@ -155,7 +160,7 @@ enum OCR {
             // which keeps selection highlights lined up with the image.
             ctx.saveGState()
             ctx.textMatrix = .identity
-            ctx.translateBy(x: rect.minX, y: rect.minY + rect.height * 0.15)
+            ctx.translateBy(x: rect.minX, y: rect.minY + CTFontGetDescent(font))
             ctx.scaleBy(x: rect.width / CGFloat(width), y: 1)
             ctx.textPosition = .zero
             CTLineDraw(ctLine, ctx)
@@ -178,7 +183,11 @@ enum OCR {
         return newPage
     }
 
-    /// Re-renders the page as a 300 dpi image with `fills` painted in (and an optional image filter),
+    /// Resolution of pages flattened by redaction (and image filters). 450 dpi keeps body text crisp
+    /// when zoomed in; 300 looked soft past ~200%.
+    static let flattenDPI: CGFloat = 450
+
+    /// Re-renders the page as a `flattenDPI` image with `fills` painted in (and an optional image filter),
     /// then restores a searchable text layer with OCR. Text under the fills is gone for good.
     /// Rendering, filtering, OCR and PDF encoding all run in the background; only the final page
     /// swap touches PDFKit on the main thread.
@@ -198,7 +207,7 @@ enum OCR {
 
     private static func rasterData(box: CGRect, fills: [Fill], filter: ((CIImage) -> CIImage)?,
                                    content: (CGContext) -> Void) -> Data? {
-        guard var image = render(area: box, dpi: 300, fills: fills, content: content) else { return nil }
+        guard var image = render(area: box, dpi: flattenDPI, fills: fills, content: content) else { return nil }
         if let filter {
             let input = CIImage(cgImage: image)
             if let output = CIContext().createCGImage(filter(input), from: input.extent) { image = output }

@@ -418,4 +418,63 @@ final class RedactionProofTests: XCTestCase {
         XCTAssertTrue(updatedString.contains("Patient ID:"), "Surrounding labels must remain intact")
         XCTAssertTrue(updatedString.contains("000-12-3456"), "Surrounding data must remain intact")
     }
+
+    /// After the first burn the page's text comes from OCR, whose boxes sit low and short of the
+    /// real glyphs. A second redaction on that page must still cover the whole line, or the tops
+    /// of the letters stay readable.
+    @MainActor
+    func testSecondRedactionOnBurnedPageCoversWholeGlyphs() async throws {
+        let url = fixturesURL.appendingPathComponent("plain-text.pdf")
+        let doc = try XCTUnwrap(PDFDocument(url: url))
+        let model = DocumentModel(pdf: doc)
+        let secret = "ALPHA-OMEGA-99"
+
+        // True glyph box of the second line, from the original vector text.
+        let originalMatch = try XCTUnwrap(doc.findString(secret, withOptions: []).first)
+        let page0 = try XCTUnwrap(doc.page(at: 0))
+        let glyphBox = originalMatch.bounds(for: page0)
+
+        // First redaction flattens the page and rebuilds the text layer with OCR.
+        let first = try XCTUnwrap(doc.findString("January 15, 1980", withOptions: []).first)
+        model.redact(first)
+        await model.burnAllPendingRedactions()
+
+        let burnedPage = try XCTUnwrap(doc.page(at: 0))
+        let ocrMatch = try XCTUnwrap(doc.findString(secret, withOptions: []).first,
+                                     "OCR layer should still find the unredacted line")
+        model.redact(ocrMatch)
+
+        let marks = burnedPage.annotations.filter { $0.tag == .redaction }
+        XCTAssertFalse(marks.isEmpty)
+        let covered = marks.reduce(CGRect.null) { $0.union($1.bounds) }
+        // Ink of this all-caps/digits line: from the baseline up to cap height (12pt Helvetica).
+        let ink = CGRect(x: glyphBox.minX + 0.5, y: glyphBox.minY + 0.22 * 12,
+                         width: glyphBox.width - 1, height: 0.73 * 12)
+        XCTAssertTrue(covered.contains(ink),
+                      "Redaction box \(covered) must cover the printed letters \(ink)")
+        await model.burnAllPendingRedactions()
+    }
+
+    /// Redacting a searched-for value used to leave the search highlight pointing at the old page,
+    /// so the view kept showing the unredacted page (and hovering it crashed PDFKit).
+    @MainActor
+    func testRedactionDropsHighlightsOnReplacedPage() async throws {
+        let url = fixturesURL.appendingPathComponent("plain-text.pdf")
+        let doc = try XCTUnwrap(PDFDocument(url: url))
+        let model = DocumentModel(pdf: doc)
+        model.pdfView.document = doc
+        let match = try XCTUnwrap(doc.findString("000-12-3456", withOptions: []).first)
+        model.pdfView.highlightedSelections = [match]
+
+        model.redact(match)
+        await model.burnAllPendingRedactions()
+
+        for selection in model.pdfView.highlightedSelections ?? [] {
+            for page in selection.pages {
+                XCTAssertNotEqual(doc.index(for: page), NSNotFound, "Highlight still points at a removed page")
+            }
+        }
+        let shown = try XCTUnwrap(model.pdfView.currentPage)
+        XCTAssertNotEqual(doc.index(for: shown), NSNotFound, "View must show a page that is in the document")
+    }
 }

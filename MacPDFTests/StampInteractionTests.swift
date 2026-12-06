@@ -143,4 +143,24 @@ final class StampInteractionTests: XCTestCase {
         XCTAssertNil(model.selectedAnnotation)
         XCTAssertFalse(page.annotations.contains(fill))
     }
+
+    /// The redaction burn copies a page's kept annotations; drawing a copied stamp used to crash
+    /// ("NSConcreteAttributedString initWithString:: nil value").
+    func testCopiedStampsKeepTheirContentAndDraw() throws {
+        let (_, page) = makeTestDocument()
+        let stamp = StampAnnotation(item: StampCatalog.standardStamps[0], center: CGPoint(x: 200, y: 300))
+        let fill = VectorFillAnnotation(text: "12/6/2026", textColor: .black, at: CGPoint(x: 100, y: 100), isDate: true)
+
+        let stampCopy = try XCTUnwrap(stamp.copy() as? StampAnnotation)
+        let fillCopy = try XCTUnwrap(fill.copy() as? VectorFillAnnotation)
+        XCTAssertEqual(stampCopy.stampItem.title, stamp.stampItem.title)
+        XCTAssertEqual(stampCopy.bounds, stamp.bounds)
+        XCTAssertEqual(fillCopy.text, "12/6/2026")
+        XCTAssertEqual(fillCopy.bounds, fill.bounds)
+
+        page.addAnnotation(stampCopy)
+        page.addAnnotation(fillCopy)
+        let image = page.thumbnail(of: CGSize(width: 300, height: 400), for: .mediaBox)
+        XCTAssertGreaterThan(image.size.width, 0)
+    }
 }

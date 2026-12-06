@@ -4,6 +4,13 @@ import PDFKit
 final class MacPDFView: PDFView, NSTextFieldDelegate, NSTextViewDelegate {
     weak var model: DocumentModel?
 
+    /// PDFKit's Live Text hover detection crashes (EXC_BAD_ACCESS in
+    /// -[PDFPage pdfScannerResultAtPoint:onPageLayer:waitForScan:]) when the pointer moves over a
+    /// page that a redaction just flattened. MacPDF runs its own OCR for those pages, so skip
+    /// PDFKit's hover scan entirely.
+    @objc(_updatePDFScannerResultHighlightAtPoint:)
+    func skipScannerResultHighlight(at point: CGPoint) {}
+
     private let inkWidth: CGFloat = 3
     private var inkPath: NSBezierPath?
     private var dragPage: PDFPage?

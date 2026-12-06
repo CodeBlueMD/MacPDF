@@ -18,6 +18,17 @@ final class StampAnnotation: PDFAnnotation {
         super.init(coder: coder)
     }
 
+    /// PDFKit copies annotations (page copies, the redaction burn) through Objective-C, which skips
+    /// Swift's initializers and leaves `stampItem` empty: drawing that copy crashed the app.
+    /// Build the copy through the real initializer instead.
+    override func copy(with zone: NSZone? = nil) -> Any {
+        let copy = StampAnnotation(item: stampItem, center: .zero)
+        copy.bounds = bounds
+        copy.contents = contents
+        copy.tag = tag
+        return copy
+    }
+
     private static func computeBounds(for item: StampItem, at point: CGPoint) -> CGRect {
         switch item.style {
         case .boxed:
@@ -284,6 +295,15 @@ final class VectorFillAnnotation: PDFAnnotation {
         self.textColor = .black
         self.isDate = false
         super.init(coder: coder)
+    }
+
+    /// See `StampAnnotation.copy(with:)`: PDFKit's own copy would leave `text` empty.
+    override func copy(with zone: NSZone? = nil) -> Any {
+        let copy = VectorFillAnnotation(text: text, textColor: textColor, at: .zero, isDate: isDate)
+        copy.bounds = bounds
+        copy.contents = contents
+        copy.tag = tag
+        return copy
     }
 
     override func draw(with box: PDFDisplayBox, in context: CGContext) {

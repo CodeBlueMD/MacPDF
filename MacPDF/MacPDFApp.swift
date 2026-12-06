@@ -11,6 +11,7 @@ struct MacPDFApp: App {
         DocumentGroup(newDocument: { PDFFile() }) { file in
             ContentView(file: file.document, fileURL: file.fileURL)
         }
+        .defaultSize(width: 1200, height: 1000)
         .commands { MacPDFCommands() }
     }
 }

@@ -569,11 +569,21 @@ final class DocumentModel: ObservableObject {
     private func reloadViews(at place: PDFDestination?) {
         let autoScales = pdfView.autoScales
         let scale = pdfView.scaleFactor
-        let highlights = pdfView.highlightedSelections
+        // Search highlights on a page that was just replaced (a redaction burn, OCR) still point at
+        // the old page. Handing them back made PDFView keep drawing that old, unredacted page, and
+        // hovering it crashed PDFKit. Keep only highlights on live pages and search again.
+        let highlights = pdfView.highlightedSelections?.filter { selection in
+            selection.pages.allSatisfy { $0.document === pdf && pdf.index(for: $0) != NSNotFound }
+        }
+        let hadStaleHighlights = (highlights?.count ?? 0) != (pdfView.highlightedSelections?.count ?? 0)
+        pdfView.highlightedSelections = nil
+        pdfView.clearSelection()
         pdfView.document = nil
         pdfView.document = pdf
         if autoScales { pdfView.autoScales = true } else { pdfView.scaleFactor = scale }
         pdfView.highlightedSelections = highlights
+        results = results.filter { $0.pages.allSatisfy { pdf.index(for: $0) != NSNotFound } }
+        if hadStaleHighlights || !searchText.trimmingCharacters(in: .whitespaces).isEmpty { scheduleSearch() }
         if let place, place.page?.document === pdf { pdfView.go(to: place) }
         pdfView.updateImageSelection()
         pagesVersion += 1
