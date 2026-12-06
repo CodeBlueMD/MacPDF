@@ -342,7 +342,7 @@ private struct SignaturePad: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                 Button("Save & Place") {
-                    Signature.saved = Signature(strokes: strokes, size: size)
+                    if let ink = SignatureInk.fromPad(strokes, lineWidth: 2.5) { SignatureLibrary.add(ink) }
                     dismiss()
                     onSave()
                 }

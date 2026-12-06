@@ -178,7 +178,7 @@ enum OCR {
         newPage.setBounds(page.bounds(for: .cropBox), for: .cropBox)
         newPage.rotation = page.rotation
         for annotation in page.annotations where keep(annotation) {
-            if let copy = annotation.copy() as? PDFAnnotation { newPage.addAnnotation(copy) }
+            if let copy = VectorMark.duplicate(annotation) { newPage.addAnnotation(copy) }
         }
         return newPage
     }

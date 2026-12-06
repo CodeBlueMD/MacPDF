@@ -92,10 +92,11 @@ final class StampInteractionTests: XCTestCase {
 
         model.duplicateSelectedAnnotation()
         XCTAssertEqual(page.annotations.count, 2)
-        guard let duplicate = model.selectedAnnotation as? StampAnnotation else {
-            XCTFail("Expected duplicate to be StampAnnotation and selected")
+        guard let duplicate = model.selectedAnnotation else {
+            XCTFail("Expected the duplicate to be selected")
             return
         }
+        XCTAssertEqual(VectorMark.spec(of: duplicate)?.stamp?.title, VectorMark.spec(of: stamp)?.stamp?.title)
         XCTAssertTrue(duplicate !== stamp)
         XCTAssertEqual(duplicate.bounds.midX, stamp.bounds.midX + 20, accuracy: 0.5)
         XCTAssertEqual(duplicate.bounds.midY, stamp.bounds.midY - 20, accuracy: 0.5)

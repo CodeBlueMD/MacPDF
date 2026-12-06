@@ -257,6 +257,7 @@ extension DocumentModel {
                 let newPages = halves.compactMap { half -> PDFPage? in
                     guard let copy = page.copy() as? PDFPage else { return nil }
                     copy.setBounds(half, for: .cropBox)
+                    VectorMark.rebuildMarks(on: copy)
                     return copy
                 }
                 if newPages.count == 2 { replacePage(page, with: newPages) }

@@ -59,6 +59,8 @@ final class DocumentModel: ObservableObject {
     @Published var scale: CGFloat = 1
     @Published var noteEdit: NoteEdit?
     @Published var showSignaturePad = false
+    /// Bumped when the saved signatures change, so menus listing them refresh.
+    @Published var signaturesVersion = 0
     /// Style of the paragraph open in the Edit → Text editor; nil when nothing is being edited.
     @Published var textStyle: TextStyle?
     /// Edit → Text: move what's below a paragraph when it gets longer or shorter. On by default.
@@ -254,6 +256,12 @@ final class DocumentModel: ObservableObject {
         guard let page = annotation.page else { return }
         let oldBounds = annotation.bounds
         guard oldBounds != newBounds else { return }
+        // Resized marks are redrawn at the new size (text re-fitted, strokes kept proportional)
+        // rather than having their old drawing stretched.
+        if oldBounds.size != newBounds.size, let spec = VectorMark.spec(of: annotation) {
+            swapMark(annotation, with: VectorMark.make(spec, in: newBounds), on: page, actionName: "Resize")
+            return
+        }
         page.removeAnnotation(annotation)
         annotation.bounds = newBounds
         page.addAnnotation(annotation)
@@ -266,9 +274,27 @@ final class DocumentModel: ObservableObject {
         annotationsVersion += 1
     }
 
+    private func swapMark(_ old: PDFAnnotation, with new: PDFAnnotation, on page: PDFPage, actionName: String) {
+        let wasSelected = selectedAnnotation === old
+        page.removeAnnotation(old)
+        page.addAnnotation(new)
+        if wasSelected { selectedAnnotation = new }
+        refresh(page)
+        pdfView.updateAnnotationSelection()
+        undoManager?.registerUndo(withTarget: self) { model in
+            model.swapMark(new, with: old, on: page, actionName: actionName)
+        }
+        undoManager?.setActionName("\(actionName) \(new.displayName)")
+        annotationsVersion += 1
+    }
+
     func duplicateSelectedAnnotation() {
         guard let annotation = selectedAnnotation, let page = annotation.page else { return }
-        if let stamp = annotation as? StampAnnotation {
+        if let spec = VectorMark.spec(of: annotation) {
+            let duplicate = VectorMark.make(spec, in: annotation.bounds.offsetBy(dx: 20, dy: -20))
+            add(duplicate, to: page)
+            selectedAnnotation = duplicate
+        } else if let stamp = annotation as? StampAnnotation {
             let offset: CGFloat = 20
             let newCenter = CGPoint(x: stamp.bounds.midX + offset, y: stamp.bounds.midY - offset)
             let duplicate = StampAnnotation(item: stamp.stampItem, center: newCenter)
@@ -408,21 +434,21 @@ final class DocumentModel: ObservableObject {
         }
     }
 
-    /// A vector-drawn stamp badge rendered with CoreGraphics so it stays crisp at all zoom levels.
+    /// A stamp stored as vector drawing, so it stays crisp at any zoom (see `VectorMark`).
     @discardableResult
-    func addStamp(at point: CGPoint, on page: PDFPage) -> StampAnnotation {
+    func addStamp(at point: CGPoint, on page: PDFPage) -> PDFAnnotation {
         var item = activeStamp
         // The REVISED stamp shows when it was placed, not when the app launched.
         if item.style == .dateTime { item.subtitle = StampCatalog.dynamicDateString() }
-        let stamp = StampAnnotation(item: item, center: point)
+        let stamp = VectorMark.make(.stamp(item), centeredAt: point)
         add(stamp, to: page)
         selectedAnnotation = stamp
         return stamp
     }
 
-    /// Vector-rendered date and mark text annotations that remain pin-sharp at any zoom.
+    /// Date, check and cross marks, stored as vector drawing like stamps.
     @discardableResult
-    func addFillText(_ tool: Tool, at point: CGPoint, on page: PDFPage) -> VectorFillAnnotation {
+    func addFillText(_ tool: Tool, at point: CGPoint, on page: PDFPage) -> PDFAnnotation {
         let text: String
         switch tool {
         case .date:
@@ -432,7 +458,7 @@ final class DocumentModel: ObservableObject {
         default:
             text = "✗"
         }
-        let annotation = VectorFillAnnotation(text: text, textColor: nsColor, at: point, isDate: tool == .date)
+        let annotation = VectorMark.make(.fill(text, color: nsColor, isDate: tool == .date), centeredAt: point)
         add(annotation, to: page)
         selectedAnnotation = annotation
         return annotation
@@ -500,33 +526,58 @@ final class DocumentModel: ObservableObject {
 
     // MARK: Signature
 
-    func placeSignature(at point: CGPoint, on page: PDFPage) {
-        guard let signature = Signature.saved, !signature.strokes.isEmpty else {
+    /// Places the chosen signature as a vector mark, selected so it can be moved or resized at once.
+    @discardableResult
+    func placeSignature(at point: CGPoint, on page: PDFPage) -> PDFAnnotation? {
+        guard let ink = SignatureLibrary.current, !ink.strokes.isEmpty else {
             showSignaturePad = true
-            return
+            return nil
         }
-        let width: CGFloat = 180
-        let scale = width / signature.size.width
-        let height = signature.size.height * scale
-        let bounds = CGRect(x: point.x - width / 2, y: point.y - height / 2, width: width, height: height)
-
-        let ink = PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
-        ink.border = Self.border(2)
-        ink.color = NSColor(red: 0.05, green: 0.1, blue: 0.35, alpha: 1)
-        for stroke in signature.strokes where stroke.count > 1 {
-            let path = NSBezierPath()
-            // Pad strokes are top-left origin; PDF space is bottom-left.
-            let points = stroke.map { CGPoint(x: $0.x * scale, y: (signature.size.height - $0.y) * scale) }
-            path.move(to: points[0])
-            points.dropFirst().forEach { path.line(to: $0) }
-            ink.add(path)
-        }
-        add(ink, to: page)
+        var size = MarkRenderer.naturalSize(of: .signature(ink))
+        if size.width > 220 { size = CGSize(width: 220, height: 220 * size.height / size.width) }
+        let bounds = CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height)
+        let mark = VectorMark.make(.signature(ink), in: bounds)
+        add(mark, to: page)
         tool = .select
+        selectedAnnotation = mark
+        return mark
     }
 
     func useSignatureTool() {
-        if Signature.saved == nil { showSignaturePad = true } else { tool = .signature }
+        if SignatureLibrary.current == nil { showSignaturePad = true } else { tool = .signature }
+    }
+
+    func useSignature(_ ink: SignatureInk) {
+        SignatureLibrary.select(ink.id)
+        signaturesVersion += 1
+        tool = .signature
+    }
+
+    func deleteSignature(_ ink: SignatureInk) {
+        SignatureLibrary.remove(ink.id)
+        signaturesVersion += 1
+    }
+
+    /// Asks for PDF Expert's preferences file (sandboxed apps can only read files the user picks)
+    /// and adds its handwritten signatures.
+    func importPDFExpertSignatures() {
+        let panel = NSOpenPanel()
+        panel.message = "Choose PDF Expert's settings file, \(PDFExpertSignatures.preferencesName), to import its signatures."
+        panel.prompt = "Import"
+        panel.directoryURL = PDFExpertSignatures.preferencesFolder
+        panel.allowedContentTypes = [.propertyList]
+        panel.showsHiddenFiles = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let found = try PDFExpertSignatures.signatures(fromPreferences: url)
+            let added = SignatureLibrary.merge(found)
+            signaturesVersion += 1
+            message = found.isEmpty ? "No signatures were found in that file."
+                : "Imported \(added) signature\(added == 1 ? "" : "s") from PDF Expert."
+                    + (added < found.count ? " \(found.count - added) were already here." : "")
+        } catch {
+            message = error.localizedDescription
+        }
     }
 
     // MARK: Pages
@@ -756,6 +807,13 @@ extension PDFAnnotation {
     var isNote: Bool { subtypeName == "Text" }
 
     var displayName: String {
+        if let kind = VectorMark.spec(of: self)?.kind {
+            switch kind {
+            case .signature: return "Signature"
+            case .fill: return "Mark"
+            case .stamp: return "Stamp"
+            }
+        }
         switch tag {
         case .redaction: return "Redaction"
         case .textEdit: return "Text Edit"
