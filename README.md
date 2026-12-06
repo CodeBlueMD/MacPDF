@@ -12,6 +12,12 @@
   <img src="docs/screenshots/annotate.png" alt="MacPDF annotating a report: highlight, underline, strikethrough, comment, circled number and an Approved stamp">
 </p>
 
+## Download
+
+Get the latest **MacPDF.dmg** from [Releases](https://github.com/CodeBlueMD/MacPDF/releases/latest), open it and drag MacPDF into Applications. Requires macOS 14 Sonoma or later.
+
+MacPDF is ad-hoc signed, not notarized, so the first time you open it macOS will refuse. Right-click (or Control-click) MacPDF in Applications and choose **Open**, then **Open** again. If that doesn't appear, open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+
 ## Features
 
 MacPDF organizes its tools into six modes, switchable from the tabs at the top of the window (or <kbd>⌘</kbd><kbd>⌃</kbd><kbd>1</kbd>–<kbd>6</kbd>).
@@ -53,7 +59,9 @@ Word (.docx, text with fonts and styles) · Excel (.csv, split into columns wher
 ### Fill & Sign
 ![Fill & Sign tools](docs/screenshots/toolbar-fillsign.png)
 
-Text · signature (draw once, reuse) · today's date · checkmark · cross · stamps · images. Fillable PDF form fields work too — click and type.
+Text · signatures · today's date · checkmark · cross · stamps · images. Fillable PDF form fields work too — click and type.
+
+**Signatures** are drawn once and kept in a list under **Signature ▾**; **Import from PDF Expert…** brings over the handwritten signatures saved in PDF Expert. A placed signature, stamp, date or check mark can be dragged, resized from its corners (the text re-fits instead of being cut off), duplicated or deleted, and stays sharp at any zoom.
 
 **Auto-Fill** fills a form from **My Profile** — name, credentials, specialty, NPI, DEA, license number and state, phone, fax, email, address, practice, date of birth and today's date — saved only on this Mac. It works on fillable PDFs (matching field names), flat forms (finding labels like “Physician Name:”, “NPI # ____” or “City ___ State ___ Zip ___” and writing on the blank) and scanned forms (reading the labels with OCR first). Patient fields and anything already filled in are skipped, and every value is shown for review before filling.
 
@@ -126,6 +134,8 @@ Or open `MacPDF.xcodeproj` in Xcode and press <kbd>⌘</kbd><kbd>R</kbd>. To ins
 
 The app is ad-hoc signed for local use. To share it with other Macs, sign it with a Developer ID and notarize it.
 
+To make the download disk image: `./scripts/make-dmg.sh` (builds a Release app and writes `build/MacPDF-<version>.dmg`).
+
 ## Project layout
 
 | File | What it does |
@@ -141,6 +151,9 @@ The app is ad-hoc signed for local use. To share it with other Macs, sign it wit
 | `ContentSurgery.swift` | Removing or repositioning individual drawing commands without touching the rest of the page |
 | `PDFium.swift` | PDFium wrapper: adding text with embedded fonts, image objects, saving |
 | `ImageEditing.swift` | Selecting, moving, resizing, rotating, replacing and deleting page images |
+| `VectorMarks.swift` | Stamps, date/check marks and signatures: drawing at any size, the saved-signature list, PDF Expert import |
+| `MarkOverlay.swift` | Sharp on-screen drawing of annotations (PDFKit shows them from a low-resolution cache) |
+| `StampModel.swift`, `StampAnnotation.swift`, `StampSidebarView.swift` | Stamp catalog, custom stamps and the stamp panel |
 | `Export.swift` | Word, Excel, text and image export |
 | `CleanCopy.swift` | Clean Copy: removing hidden information before sharing |
 | `PatientInfo.swift`, `PatientInfoSheet.swift` | Finding patient identifiers and the review list |
